@@ -56,8 +56,11 @@ export function createRuntime({ dataPath, statePath }) {
     getLastColumn() { return Math.max(0, ...this.rows().map((r) => r.length)) }
     getMaxRows() { return Math.max(state.max[this.name] ?? 1000, this.rows().length) }
     insertRowsAfter(after, n) { state.max[this.name] = this.getMaxRows() + n }
+    getMaxColumns() { return Math.max(state.max['cols:' + this.name] ?? 26, this.getLastColumn()) }
+    insertColumnsAfter(after, n) { state.max['cols:' + this.name] = this.getMaxColumns() + n }
     getRange(r, c, nr = 1, nc = 1) {
       if (r + nr - 1 > this.getMaxRows()) throw new Error(`getRange: строка ${r + nr - 1} за краем листа «${this.name}»`)
+      if (c + nc - 1 > this.getMaxColumns()) throw new Error(`getRange: колонка ${c + nc - 1} за краем листа «${this.name}»`)
       return new Range(this.name, r, c, nr, nc)
     }
     getDataRange() { return new Range(this.name, 1, 1, this.getLastRow(), this.getLastColumn()) }
@@ -116,5 +119,7 @@ export function createRuntime({ dataPath, statePath }) {
     },
     sheet: (name) => state.sheets[name],
     setMaxRows: (name, n) => { state.max[name] = n },
+    setMaxColumns: (name, n) => { state.max['cols:' + name] = n; save() },
+    setHeader: (name, header) => { state.sheets[name][0] = header.slice(); state.sheets[name].forEach((row, i) => { if (i) row.length = Math.min(row.length, header.length) }); save() },
   }
 }

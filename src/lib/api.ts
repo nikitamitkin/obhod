@@ -1,3 +1,5 @@
+import { deviceId } from './device'
+
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) || ''
 
 export const hasServer = Boolean(API_URL)
@@ -42,7 +44,7 @@ export async function call<T>(payload: Record<string, unknown>, timeoutMs = 2500
   try {
     const res = await fetch(API_URL, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, dev: deviceId() }),
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       redirect: 'follow',
       signal: ctrl.signal,

@@ -91,6 +91,13 @@ export function HelpDrawer({ open, onOpenChange }: { open: boolean; onOpenChange
               отметки остаются в телефоне, видны напарнику и уходят сами от имени того, кто их поставил.
             </p>
           </Section>
+          <Section title="Что записывается">
+            <p>
+              К каждой отметке записываются логин, время и номер телефона, с которого она отправлена: это случайный номер, который страница создаёт сама, а не номер
+              SIM-карты. При входе записываются ещё модель телефона и браузер. Если включено «Где я», в отметку попадает место, где вы стояли. Всё это видит
+              только координатор.
+            </p>
+          </Section>
           <p className="text-sm text-muted-foreground">Карта: © участники OpenStreetMap, ODbL.</p>
         </div>
         <div className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">

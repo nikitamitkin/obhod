@@ -85,4 +85,19 @@ assert.deepEqual(r.acked, ['op10'], 'запись за краем листа')
 
 const marks = rt.sheet('Отметки')
 assert.equal(marks.length, 1 + card.length + 2 + 1 + 1)
+// телефон: номер устройства и описание пишутся при входе, номер устройства в каждой отметке
+const okDev = call({ action: 'login', login: test[0], pin: test[1], dev: 'ab12cd34', devDesc: 'Android 14 · SM-A515F · Chrome 131 · 412×915' })
+assert.ok(okDev.ok)
+const lastLogin = rt.sheet('Входы').at(-1)
+assert.deepEqual(Array.from(lastLogin.slice(1), String), [String(test[0]), 'вход', 'ab12cd34', 'Android 14 · SM-A515F · Chrome 131 · 412×915'], 'вход записан с телефоном')
+r = call({ action: 'sync', token: okDev.token, dev: 'ab12cd34', ops: [{ op: 'op11', type: 'mark', ts: Date.now(), items: [{ id: card[0].id, status: 'нет' }] }] })
+assert.deepEqual(r.acked, ['op11'])
+const mh = rt.sheet('Отметки')[0]
+assert.equal(rt.sheet('Отметки').at(-1)[mh.indexOf('телефон')], 'ab12cd34', 'отметка записана с телефоном')
+// лист старой версии без колонок «телефон»: setup дописывает заголовок, запись идёт в нужную колонку
+rt.setHeader('Входы', ['время', 'логин', 'результат'])
+rt.setMaxColumns('Входы', 3)
+const rt2 = createRuntime({ dataPath, statePath })
+assert.deepEqual(Array.from(rt2.sheet('Входы')[0]), ['время', 'логин', 'результат', 'телефон', 'устройство'], 'заголовок старого листа дописан')
+
 console.log('Code.gs: все проверки пройдены;', 'строк в «Отметки»:', marks.length - 1, '; в «Входы»:', rt.sheet('Входы').length - 1)

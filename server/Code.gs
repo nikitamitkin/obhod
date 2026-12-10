@@ -19,10 +19,10 @@
 
 const SHEET = { objects: 'Объекты', users: 'Пользователи', marks: 'Отметки', added: 'Новые', logins: 'Входы' };
 const MARK_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'карточка', 'название',
-  'вид', 'статус', 'комментарий', 'название_на_месте', 'адрес_на_месте', 'широта_волонтёра', 'долгота_волонтёра', 'ts', 'op'];
+  'вид', 'статус', 'комментарий', 'название_на_месте', 'адрес_на_месте', 'широта_волонтёра', 'долгота_волонтёра', 'ts', 'op', 'телефон'];
 const ADDED_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'вид', 'тип', 'название',
-  'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op'];
-const LOGIN_HEADER = ['время', 'логин', 'результат'];
+  'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op', 'телефон'];
+const LOGIN_HEADER = ['время', 'логин', 'результат', 'телефон', 'устройство']; // телефон: случайный номер устройства из браузера
 const STATUSES = ['есть', 'нет', 'не определить'];
 const RETAIL = { PROD: 'Продуктовые магазины', ALC: 'Алкоголь', TOB: 'Табак', FOOD: 'Общепит' };
 const TOKEN_DAYS = 30;
@@ -39,6 +39,12 @@ function setup() {
     if (sh.getLastRow() === 0) {
       sh.getRange(1, 1, 1, header.length).setValues([header]);
       sh.setFrozenRows(1);
+    } else { // лист старой версии: дописать новые колонки в заголовок
+      const have = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map((h) => String(h).trim());
+      if (have.length < header.length && have.every((h, i) => h === header[i])) {
+        if (sh.getMaxColumns() < header.length) sh.insertColumnsAfter(sh.getMaxColumns(), header.length - sh.getMaxColumns());
+        sh.getRange(1, 1, 1, header.length).setValues([header]);
+      }
     }
   });
   secret_();
@@ -69,7 +75,7 @@ function handle_(req) {
   const user = checkToken_(req.token);
   if (!user) return { ok: false, error: 'auth' };
   if (req.action === 'bootstrap') return Object.assign({ ok: true, user: publicUser_(user), objects: objects_() }, state_(user));
-  if (req.action === 'sync') return sync_(user, Array.isArray(req.ops) ? req.ops : []);
+  if (req.action === 'sync') return sync_(user, Array.isArray(req.ops) ? req.ops : [], txt_(req.dev, 16));
   return { ok: false, error: 'unknown_action' };
 }
 
@@ -78,21 +84,22 @@ function handle_(req) {
 function login_(req) {
   const login = String(req.login == null ? '' : req.login).trim();
   const pin = String(req.pin == null ? '' : req.pin).trim();
+  const dev = [txt_(req.dev, 16), txt_(req.devDesc, 200)];
   const cache = CacheService.getScriptCache();
   const key = 'fail:' + login;
   const fails = Number(cache.get(key) || 0);
   if (fails >= MAX_FAILS) {
-    logLogin_(login, 'заблокирован');
+    logLogin_(login, 'заблокирован', dev);
     return { ok: false, error: 'locked', minutes: LOCK_MINUTES };
   }
   const user = users_()[login];
   if (!user || user.pin !== pin) {
     cache.put(key, String(fails + 1), LOCK_MINUTES * 60);
-    logLogin_(login, 'неверный PIN');
+    logLogin_(login, 'неверный PIN', dev);
     return { ok: false, error: 'wrong', left: Math.max(0, MAX_FAILS - fails - 1) };
   }
   cache.remove(key);
-  logLogin_(login, 'вход');
+  logLogin_(login, 'вход', dev);
   const exp = Date.now() + TOKEN_DAYS * 24 * 3600 * 1000;
   const payload = login + '|' + exp;
   return { ok: true, token: payload + '|' + sign_(payload), user: publicUser_(user) };
@@ -139,9 +146,9 @@ function publicUser_(u) {
   return { login: u.login, role: u.role, label: u.label };
 }
 
-function logLogin_(login, result) {
+function logLogin_(login, result, dev) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET.logins);
-  if (sh) sh.appendRow([fmt_(Date.now()), txt_(login, 40), result]);
+  if (sh) sh.appendRow([fmt_(Date.now()), txt_(login, 40), result].concat(dev || ['', '']));
 }
 
 /* ---------- данные ---------- */
@@ -200,7 +207,7 @@ function state_(user) {
 
 /* ---------- приём отметок ---------- */
 
-function sync_(user, ops) {
+function sync_(user, ops, dev) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -248,7 +255,7 @@ function sync_(user, ops) {
         items.forEach((it) => {
           const o = target(it.id);
           newMarks.push([fmt_(ts), now, user.login, user.label, user.role, o.city, o.id, o.card, txt_(o.name, 200), o.kind,
-            it.status, comment, txt_(op.fixName, 200), txt_(op.fixAddress, 200), num_(op.lat), num_(op.lon), ts, opId]);
+            it.status, comment, txt_(op.fixName, 200), txt_(op.fixAddress, 200), num_(op.lat), num_(op.lon), ts, opId, dev || '']);
         });
       } else if (op.type === 'add' || op.type === 'remove') {
         const id = txt_(op.id, 40);
@@ -274,7 +281,7 @@ function sync_(user, ops) {
             return;
           }
           const values = [fmt_(ts), now, user.login, user.label, user.role, txt_(op.city, 40), id, txt_(op.kind, 60),
-            txt_(op.objType, 120), name, txt_(op.address, 200), num_(op.lat), num_(op.lon), txt_(op.comment, 1000), '', ts, opId];
+            txt_(op.objType, 120), name, txt_(op.address, 200), num_(op.lat), num_(op.lon), txt_(op.comment, 1000), '', ts, opId, dev || ''];
           if (pending[id]) pending[id].splice(0, values.length, ...values);
           else if (row) addedSh.getRange(idx + 2, 1, 1, values.length).setValues([values]);
           else {
@@ -317,6 +324,8 @@ function append_(sh, rows) {
   // в новом листе 1000 строк, а getRange за его краем падает: добавляем строки с запасом
   const lack = last + rows.length - sh.getMaxRows();
   if (lack > 0) sh.insertRowsAfter(sh.getMaxRows(), lack + 1000);
+  const wide = rows[0].length - sh.getMaxColumns();
+  if (wide > 0) sh.insertColumnsAfter(sh.getMaxColumns(), wide);
   sh.getRange(last + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
 

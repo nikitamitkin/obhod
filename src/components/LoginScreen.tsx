@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { deviceDesc } from '@/lib/device'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,7 +21,7 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
     setBusy(true)
     setError('')
     try {
-      const r = await call<{ token: string; user: User }>({ action: 'login', login: name.trim(), pin: pin.trim() })
+      const r = await call<{ token: string; user: User }>({ action: 'login', login: name.trim(), pin: pin.trim(), devDesc: await deviceDesc() })
       await login(r.token, r.user, pin.trim())
     } catch (err) {
       // без сети: вход под логином, который уже входил на этом телефоне
@@ -50,7 +51,7 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
         <form onSubmit={submit} className="mt-8 space-y-5">
           <div className="space-y-2">
             <Label htmlFor="login">Логин</Label>
-            <Input id="login" value={name} onChange={(e) => setName(e.target.value)} inputMode="numeric" autoComplete="username" autoCapitalize="off" autoCorrect="off" className="h-12 text-base" placeholder="например, 101" required />
+            <Input id="login" value={name} onChange={(e) => setName(e.target.value)} inputMode="numeric" autoComplete="username" autoCapitalize="off" autoCorrect="off" className="h-12 text-base" required />
           </div>
           <div className="space-y-2">
             <Label htmlFor="pin">PIN</Label>
