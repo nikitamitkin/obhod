@@ -312,7 +312,11 @@ function rows_(name) {
 
 function append_(sh, rows) {
   if (!rows.length) return;
-  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  const last = sh.getLastRow();
+  // в новом листе 1000 строк, а getRange за его краем падает: добавляем строки с запасом
+  const lack = last + rows.length - sh.getMaxRows();
+  if (lack > 0) sh.insertRowsAfter(sh.getMaxRows(), lack + 1000);
+  sh.getRange(last + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
 
 function setCell_(sh, row, col, value) {

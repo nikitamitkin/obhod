@@ -23,6 +23,7 @@ export function createRuntime({ dataPath, statePath }) {
     state = { sheets: {}, props: {} }
     for (const [name, rows] of Object.entries(data)) state.sheets[name] = rows.map((r) => r.map(cellValue))
   }
+  state.max ??= {} // число строк листа, как в таблице: новый лист 1000 строк, за краем getRange падает
   const save = () => statePath && fs.writeFileSync(statePath, JSON.stringify(state))
   const cache = new Map()
 
@@ -53,7 +54,12 @@ export function createRuntime({ dataPath, statePath }) {
     rows() { return state.sheets[this.name] }
     getLastRow() { return this.rows().length }
     getLastColumn() { return Math.max(0, ...this.rows().map((r) => r.length)) }
-    getRange(r, c, nr = 1, nc = 1) { return new Range(this.name, r, c, nr, nc) }
+    getMaxRows() { return Math.max(state.max[this.name] ?? 1000, this.rows().length) }
+    insertRowsAfter(after, n) { state.max[this.name] = this.getMaxRows() + n }
+    getRange(r, c, nr = 1, nc = 1) {
+      if (r + nr - 1 > this.getMaxRows()) throw new Error(`getRange: строка ${r + nr - 1} за краем листа «${this.name}»`)
+      return new Range(this.name, r, c, nr, nc)
+    }
     getDataRange() { return new Range(this.name, 1, 1, this.getLastRow(), this.getLastColumn()) }
     appendRow(values) { this.rows().push(values.map((x) => cellValue(typeof x === 'number' ? x : String(x)))) }
     setFrozenRows() {}
@@ -109,5 +115,6 @@ export function createRuntime({ dataPath, statePath }) {
       return out
     },
     sheet: (name) => state.sheets[name],
+    setMaxRows: (name, n) => { state.max[name] = n },
   }
 }

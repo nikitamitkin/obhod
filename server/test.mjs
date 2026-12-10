@@ -78,6 +78,11 @@ assert.equal(r.marks.length, 1)
 r = call({ action: 'sync', token: ok.token, ops: [] })
 assert.equal(r.marks.length, card.length + 2, 'волонтёр не видит тестовых отметок')
 
+// лист кончился (в новом листе 1000 строк): сервер добавляет строки, а не падает
+rt.setMaxRows('Отметки', rt.sheet('Отметки').length)
+r = call({ action: 'sync', token: t.token, ops: [{ op: 'op10', type: 'mark', ts: Date.now(), items: [{ id: card[1].id, status: 'нет' }] }] })
+assert.deepEqual(r.acked, ['op10'], 'запись за краем листа')
+
 const marks = rt.sheet('Отметки')
-assert.equal(marks.length, 1 + card.length + 2 + 1)
+assert.equal(marks.length, 1 + card.length + 2 + 1 + 1)
 console.log('Code.gs: все проверки пройдены;', 'строк в «Отметки»:', marks.length - 1, '; в «Входы»:', rt.sheet('Входы').length - 1)
