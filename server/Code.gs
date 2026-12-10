@@ -9,6 +9,9 @@
  *   «Входы»         попытки входа.
  * Листы «Отметки», «Новые» и «Входы» создаёт функция setup(), её нужно запустить один раз.
  *
+ * У магазинов и кафе волонтёр отвечает по всем четырём видам торговли и питания. Если вида у карточки в списке нет,
+ * id отметки «карточка:код» (ARH-017:ALC): так видно, где в списке не хватает вида.
+ *
  * Отметки тестовых логинов (роль test) видят только тестовые логины, в обработке их отбрасывают.
  * Страница шлёт POST с телом JSON и типом text/plain, чтобы браузер не делал предварительный запрос CORS.
  */
@@ -20,6 +23,7 @@ const ADDED_HEADER = ['время_отметки', 'время_отправки'
   'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op'];
 const LOGIN_HEADER = ['время', 'логин', 'результат'];
 const STATUSES = ['есть', 'нет', 'не определить'];
+const RETAIL = { PROD: 'Продуктовые магазины', ALC: 'Алкоголь', TOB: 'Табак', FOOD: 'Общепит' };
 const TOKEN_DAYS = 30;
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 15;
@@ -27,6 +31,7 @@ const TZ = 'Europe/Moscow';
 
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ss.setSpreadsheetTimeZone(TZ); // время в таблице по Москве (в Архангельске то же время), а не по поясу аккаунта
   [[SHEET.marks, MARK_HEADER], [SHEET.added, ADDED_HEADER], [SHEET.logins, LOGIN_HEADER]].forEach(([name, header]) => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -207,7 +212,18 @@ function sync_(user, ops) {
     const addedRows = rows_(SHEET.added);
     addedRows.forEach((r) => { seen[String(r['op'])] = true; });
     const objById = {};
-    objects_().forEach((o) => { objById[o.id] = o; });
+    const retailCards = {};
+    const retailKinds = Object.keys(RETAIL).map((k) => RETAIL[k]);
+    objects_().forEach((o) => {
+      objById[o.id] = o;
+      if (retailKinds.indexOf(o.kind) >= 0) retailCards[o.card] = o;
+    });
+    const target = (id) => { // строка списка или вид торговли, которого у карточки в списке нет
+      if (objById[id]) return objById[id];
+      const m = /^(.+):(PROD|ALC|TOB|FOOD)$/.exec(String(id));
+      const base = m && retailCards[m[1]];
+      return base ? { id: String(id), card: base.card, city: base.city, name: base.name, kind: RETAIL[m[2]] } : null;
+    };
     const now = fmt_(Date.now());
     const newMarks = [];
     const newAdded = [];
@@ -220,14 +236,16 @@ function sync_(user, ops) {
       if (seen[opId]) { acked.push(opId); return; }
       const ts = Number(op.ts) || Date.now();
       if (op.type === 'mark') {
-        const items = (Array.isArray(op.items) ? op.items : []).filter((it) => objById[it.id] && STATUSES.indexOf(it.status) >= 0);
+        const raw = Array.isArray(op.items) ? op.items : [];
+        const items = raw.filter((it) => it && target(it.id) && STATUSES.indexOf(it.status) >= 0);
         const comment = txt_(op.comment, 1000);
-        if (!items.length || (items.some((it) => it.status === 'не определить') && !comment.trim())) {
+        // отметку с неизвестной строкой не режем молча: отклоняем целиком, телефон покажет предупреждение
+        if (!items.length || items.length !== raw.length || (items.some((it) => it.status === 'не определить') && !comment.trim())) {
           rejected.push({ op: opId, reason: 'invalid' });
           return;
         }
         items.forEach((it) => {
-          const o = objById[it.id];
+          const o = target(it.id);
           newMarks.push([fmt_(ts), now, user.login, user.label, user.role, o.city, o.id, o.card, txt_(o.name, 200), o.kind,
             it.status, comment, txt_(op.fixName, 200), txt_(op.fixAddress, 200), num_(op.lat), num_(op.lon), ts, opId]);
         });

@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { call, errorText, hasServer } from '@/lib/api'
+import { ApiError, call, errorText, hasServer } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import type { User } from '@/lib/types'
 
 export function LoginScreen({ expired }: { expired?: boolean }) {
   const current = useStore((s) => s.user)
   const login = useStore((s) => s.login)
+  const loginOffline = useStore((s) => s.loginOffline)
   const [name, setName] = useState(expired && current ? current.login : '')
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,9 +21,20 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
     setError('')
     try {
       const r = await call<{ token: string; user: User }>({ action: 'login', login: name.trim(), pin: pin.trim() })
-      await login(r.token, r.user)
+      await login(r.token, r.user, pin.trim())
     } catch (err) {
-      setError(errorText(err))
+      // без сети: вход под логином, который уже входил на этом телефоне
+      if (err instanceof ApiError && err.code === 'network') {
+        const r = await loginOffline(name.trim(), pin.trim())
+        if (r === 'ok') return
+        setError(
+          r === 'wrong'
+            ? 'Нет связи, а PIN не совпадает с тем, с которым этот логин входил на телефоне.'
+            : r === 'expired'
+              ? 'Нет связи, а вход этого логина на телефоне устарел. Дождитесь сети.'
+              : 'Нет связи. Без сети можно войти только под логином, который уже входил на этом телефоне. Отметки предыдущего волонтёра сохранены и уйдут сами.',
+        )
+      } else setError(errorText(err))
     } finally {
       setBusy(false)
     }

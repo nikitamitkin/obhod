@@ -61,6 +61,7 @@ export function createRuntime({ dataPath, statePath }) {
   const ss = {
     getSheetByName: (n) => (state.sheets[n] ? new Sheet(n) : null),
     insertSheet: (n) => { state.sheets[n] = []; return new Sheet(n) },
+    setSpreadsheetTimeZone: (tz) => { state.props.__tz = tz },
   }
   const globals = {
     console,
@@ -88,12 +89,21 @@ export function createRuntime({ dataPath, statePath }) {
       createTextOutput: (s) => ({ s, setMimeType() { return this }, getContent() { return this.s } }),
     },
   }
-  const ctx = vm.createContext(globals)
-  vm.runInContext(fs.readFileSync(CODE, 'utf8'), ctx, { filename: 'Code.gs' })
+  let ctx
+  let mtime = 0
+  const load = () => { // перечитываем Code.gs, если он поменялся: локальный сервер не нужно перезапускать
+    const m = fs.statSync(CODE).mtimeMs
+    if (m === mtime) return
+    mtime = m
+    ctx = vm.createContext({ ...globals })
+    vm.runInContext(fs.readFileSync(CODE, 'utf8'), ctx, { filename: 'Code.gs' })
+  }
+  load()
   ctx.setup()
   save()
   return {
     post(body) {
+      load()
       const out = ctx.doPost({ postData: { contents: body } }).getContent()
       save()
       return out

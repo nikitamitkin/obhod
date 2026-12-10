@@ -56,13 +56,28 @@ assert.equal(r.rejected[0].reason, 'not_owner')
 r = call({ action: 'sync', token: ok.token, ops: [{ op: 'op6', type: 'remove', ts: 3000, id: 'ARH-N-AAAAA' }] })
 assert.equal(r.added[0].deleted, true)
 
+// у магазина можно отметить вид, которого у карточки в списке нет; у школы нельзя
+const shop = boot.objects.find((o) => o.kind === 'Продуктовые магазины')
+const school = boot.objects.find((o) => o.kind === 'Образование' && !boot.objects.some((x) => x.card === o.card && x.kind !== 'Образование'))
+const hasAlc = boot.objects.some((o) => o.card === shop.card && o.kind === 'Алкоголь')
+const extra = `${shop.card}:${hasAlc ? 'FOOD' : 'ALC'}`
+r = call({ action: 'sync', token: ok.token, ops: [
+  { op: 'op7', type: 'mark', ts: Date.now(), items: [{ id: shop.id, status: 'есть' }, { id: extra, status: 'есть' }], comment: '' },
+  { op: 'op8', type: 'mark', ts: Date.now(), items: [{ id: `${school.card}:ALC`, status: 'есть' }], comment: '' },
+  { op: 'op8b', type: 'mark', ts: Date.now(), items: [{ id: school.id, status: 'есть' }, { id: 'NOPE-1.1', status: 'есть' }], comment: '' },
+] })
+assert.deepEqual(r.acked, ['op7'])
+assert.deepEqual(r.rejected.map((x) => x.op), ['op8', 'op8b'], 'вид торговли у школы и пачка с неизвестной строкой отклонены целиком')
+const extraRow = rt.sheet('Отметки').find((row) => row[6] === extra)
+assert.ok(extraRow && extraRow[7] === shop.card && extraRow[9] === (hasAlc ? 'Общепит' : 'Алкоголь'), 'строка нового вида записана с карточкой и видом')
+
 // тестовые логины видят только свои отметки
 const t = call({ action: 'login', login: test[0], pin: test[1] })
-r = call({ action: 'sync', token: t.token, ops: [{ op: 'op7', type: 'mark', ts: Date.now(), items: [{ id: card[0].id, status: 'есть' }] }] })
+r = call({ action: 'sync', token: t.token, ops: [{ op: 'op9', type: 'mark', ts: Date.now(), items: [{ id: card[0].id, status: 'есть' }] }] })
 assert.equal(r.marks.length, 1)
 r = call({ action: 'sync', token: ok.token, ops: [] })
-assert.equal(r.marks.length, card.length, 'волонтёр не видит тестовых отметок')
+assert.equal(r.marks.length, card.length + 2, 'волонтёр не видит тестовых отметок')
 
 const marks = rt.sheet('Отметки')
-assert.equal(marks.length, 1 + card.length + 1)
+assert.equal(marks.length, 1 + card.length + 2 + 1)
 console.log('Code.gs: все проверки пройдены;', 'строк в «Отметки»:', marks.length - 1, '; в «Входы»:', rt.sheet('Входы').length - 1)

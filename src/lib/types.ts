@@ -33,6 +33,17 @@ export interface Card {
   lat: number
   lon: number
   rows: Obj[]
+  /** Вопросы карточки: строки списка, а у магазинов и кафе все четыре вида торговли и питания. */
+  slots: Slot[]
+}
+
+/** Вопрос в карточке. id строки списка или «карточка:код вида», если такого вида у карточки в списке нет. */
+export interface Slot {
+  id: string
+  kind: string
+  type: string
+  listed: boolean
+  retail: boolean
 }
 
 export interface Mark {
@@ -122,6 +133,8 @@ export interface MapData {
   roads: { c: [number, number][]; k: 1 | 2 | 3 }[]
   water: [number, number][][][]
   labels: { t: string; p: [number, number]; r: number }[]
+  /** кварталы участка между проезжими улицами: по ним пары делят участок */
+  quarters: { n: number; c: [number, number][]; p: [number, number] }[]
   attribution: string
 }
 
@@ -130,6 +143,14 @@ export interface CityInfo {
   code: string
   center: [number, number]
   streets: string[]
+}
+
+/** Несохранённые ответы карточки: живут в телефоне, пока волонтёр не сохранит или не сбросит их. */
+export interface Draft {
+  st: Record<string, Status | undefined>
+  comment: string
+  fixName: string
+  fixAddress: string
 }
 
 export type CardState = 'todo' | 'partial' | 'yes' | 'no' | 'unknown' | 'mixed'

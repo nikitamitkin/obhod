@@ -34,6 +34,8 @@ export function errorText(e: unknown): string {
 /** POST с телом JSON и типом text/plain: Apps Script отвечает без предварительного запроса CORS. */
 export async function call<T>(payload: Record<string, unknown>, timeoutMs = 25000): Promise<T> {
   if (!API_URL) throw new ApiError('no_server', MESSAGES.no_server)
+  // Для проверки без сети на компьютере: в консоли window.__offline = true (только в режиме разработки)
+  if (import.meta.env.DEV && (window as unknown as { __offline?: boolean }).__offline) throw new ApiError('network', MESSAGES.network)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   let text: string

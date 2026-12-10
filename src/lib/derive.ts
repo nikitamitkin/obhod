@@ -1,4 +1,5 @@
-import type { Added, Card, CardState, Mark, Obj, Op, User } from './types'
+import { RETAIL, RETAIL_CODE } from './kinds'
+import type { Added, Card, CardState, Mark, Obj, Op, Slot, User } from './types'
 
 export function buildCards(objects: Obj[], city: string): Card[] {
   const map = new Map<string, Card>()
@@ -6,13 +7,28 @@ export function buildCards(objects: Obj[], city: string): Card[] {
     if (o.city !== city) continue
     let c = map.get(o.card)
     if (!c) {
-      c = { id: o.card, city, order: o.order, address: o.address, name: o.name, byPoint: o.byPoint, lat: o.lat, lon: o.lon, rows: [] }
+      c = { id: o.card, city, order: o.order, address: o.address, name: o.name, byPoint: o.byPoint, lat: o.lat, lon: o.lon, rows: [], slots: [] }
       map.set(o.card, c)
     }
     c.rows.push(o)
     c.byPoint = c.byPoint || o.byPoint
   }
+  for (const c of map.values()) c.slots = slotsOf(c)
   return [...map.values()].sort((a, b) => a.order - b.order)
+}
+
+/** Магазин или кафе: спрашиваем все четыре вида торговли и питания, чтобы найти и лишние, и пропущенные. */
+export function slotsOf(card: Pick<Card, 'id' | 'rows'>): Slot[] {
+  const retail = card.rows.some((r) => RETAIL.includes(r.kind))
+  const out: Slot[] = []
+  if (retail) {
+    for (const k of RETAIL) {
+      const r = card.rows.find((x) => x.kind === k)
+      out.push({ id: r?.id ?? `${card.id}:${RETAIL_CODE[k]}`, kind: k, type: r?.type ?? '', listed: Boolean(r), retail: true })
+    }
+  }
+  for (const r of card.rows) if (!retail || !RETAIL.includes(r.kind)) out.push({ id: r.id, kind: r.kind, type: r.type, listed: true, retail: false })
+  return out
 }
 
 /** Отметки сервера плюс ещё не отправленные из очереди телефона. */
@@ -37,6 +53,19 @@ export function effectiveMarks(marks: Mark[], queue: Op[], user: User | null): M
       })
     }
   }
+  return out
+}
+
+/** Отметки с учётом очереди этого волонтёра и отложенных отметок тех, кто вышел на этом телефоне без сети. */
+export function phoneMarks(marks: Mark[], queue: Op[], user: User | null, parked: { login: string; label: string; role: string; ops: Op[] }[]): Mark[] {
+  let out = effectiveMarks(marks, queue, user)
+  for (const p of parked) out = effectiveMarks(out, p.ops, { login: p.login, label: p.label, role: p.role })
+  return out
+}
+
+export function phoneAdded(added: Added[], queue: Op[], user: User | null, parked: { login: string; label: string; role: string; ops: Op[] }[]): Added[] {
+  let out = effectiveAdded(added, queue, user)
+  for (const p of parked) out = effectiveAdded(out, p.ops, { login: p.login, label: p.label, role: p.role })
   return out
 }
 
@@ -82,13 +111,12 @@ export function latestByRow(marks: Mark[]): Map<string, Mark> {
 }
 
 export function cardState(card: Card, latest: Map<string, Mark>): CardState {
-  const st = card.rows.map((r) => latest.get(r.id)?.status)
+  const st = card.slots.map((r) => latest.get(r.id)?.status)
   if (st.every((s) => !s)) return 'todo'
   if (st.some((s) => !s)) return 'partial'
   if (st.some((s) => s === 'не определить')) return 'unknown'
-  if (st.every((s) => s === 'есть')) return 'yes'
   if (st.every((s) => s === 'нет')) return 'no'
-  return 'mixed'
+  return 'yes' // объект на месте; в магазине «нет» по части строк — обычное дело
 }
 
 export const isDone = (s: CardState) => s !== 'todo' && s !== 'partial'

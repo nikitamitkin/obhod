@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Progress } from '@/components/ui/progress'
-import { buildCards, cardState, effectiveMarks, isDone, latestByRow } from '@/lib/derive'
+import { buildCards, cardState, isDone, latestByRow, phoneMarks } from '@/lib/derive'
 import { CITY_CODES } from '@/lib/kinds'
 import { useCities, useMapData } from '@/lib/mapdata'
 import { useRoute } from '@/lib/route'
@@ -53,9 +53,10 @@ export function CitiesScreen() {
   const marks = useStore((s) => s.marks)
   const queue = useStore((s) => s.queue)
   const user = useStore((s) => s.user)
+  const parked = useStore((s) => s.parked)
   const go = useRoute((s) => s.go)
   const [help, setHelp] = useState(false)
-  const latest = useMemo(() => latestByRow(effectiveMarks(marks, queue, user)), [marks, queue, user])
+  const latest = useMemo(() => latestByRow(phoneMarks(marks, queue, user, parked)), [marks, queue, user, parked])
 
   return (
     <div className="min-h-dvh">
@@ -66,9 +67,15 @@ export function CitiesScreen() {
       </header>
       <main className="space-y-3 p-4">
         <p className="text-sm text-muted-foreground">Выберите город. В каждом один участок в центре.</p>
+        {!cities && <p className="py-8 text-center text-sm text-muted-foreground">Загружаем карты участков…</p>}
+        {cities && objects.length === 0 && <p className="text-sm text-muted-foreground">Загружаем список объектов…</p>}
         {(cities || []).map((c) => {
           const cards = buildCards(objects, c.city)
-          const done = cards.filter((card) => isDone(cardState(card, latest))).length
+          // как внутри города: «не определить» не считается проверенным
+          const done = cards.filter((card) => {
+            const s = cardState(card, latest)
+            return isDone(s) && s !== 'unknown'
+          }).length
           return (
             <button
               key={c.code}

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Toaster } from '@/components/ui/sonner'
 import { CitiesScreen } from '@/components/CitiesScreen'
 import { CityScreen } from '@/components/CityScreen'
+import { ConfirmHost } from '@/components/ConfirmHost'
 import { LoginScreen } from '@/components/LoginScreen'
 import { useRoute } from '@/lib/route'
 import { useStore } from '@/lib/store'
@@ -32,7 +33,8 @@ export default function App() {
   return (
     <>
       {!token || expired ? <LoginScreen expired={expired} /> : city ? <CityScreen key={city} code={city} /> : <CitiesScreen />}
-      <Toaster position="top-center" />
+      <Toaster position="top-center" offset={{ top: 64 }} mobileOffset={{ top: 64 }} duration={2000} />
+      <ConfirmHost />
     </>
   )
 }

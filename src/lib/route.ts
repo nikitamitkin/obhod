@@ -8,14 +8,15 @@ export interface Route {
 }
 
 function parse(hash: string): Route {
-  const [city = '', second = ''] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
-  return { city, card: second && second !== 'map' ? second : '', map: second === 'map' }
+  const [city = '', second = '', third = ''] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+  if (second === 'map') return { city, card: third, map: true }
+  return { city, card: second, map: false }
 }
 
 function build(r: Partial<Route>): string {
   if (!r.city) return '#/'
+  if (r.map) return `#/${r.city}/map${r.card ? `/${encodeURIComponent(r.card)}` : ''}`
   if (r.card) return `#/${r.city}/${encodeURIComponent(r.card)}`
-  if (r.map) return `#/${r.city}/map`
   return `#/${r.city}`
 }
 
