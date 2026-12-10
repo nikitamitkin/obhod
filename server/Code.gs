@@ -1,0 +1,321 @@
+/**
+ * Живой обход: сервер на Google Apps Script при Google Таблице.
+ *
+ * Листы таблицы:
+ *   «Объекты»       объекты участков (загружается из xlsx, признака «в базе» нет: обход вслепую);
+ *   «Пользователи»  логин, PIN, роль (admin, volunteer, test), подпись в приложении, заметка;
+ *   «Отметки»       журнал: каждая отметка отдельной строкой, ничего не перезаписывается;
+ *   «Новые»         объекты, которые волонтёры добавили на месте;
+ *   «Входы»         попытки входа.
+ * Листы «Отметки», «Новые» и «Входы» создаёт функция setup(), её нужно запустить один раз.
+ *
+ * Отметки тестовых логинов (роль test) видят только тестовые логины, в обработке их отбрасывают.
+ * Страница шлёт POST с телом JSON и типом text/plain, чтобы браузер не делал предварительный запрос CORS.
+ */
+
+const SHEET = { objects: 'Объекты', users: 'Пользователи', marks: 'Отметки', added: 'Новые', logins: 'Входы' };
+const MARK_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'карточка', 'название',
+  'вид', 'статус', 'комментарий', 'название_на_месте', 'адрес_на_месте', 'широта_волонтёра', 'долгота_волонтёра', 'ts', 'op'];
+const ADDED_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'вид', 'тип', 'название',
+  'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op'];
+const LOGIN_HEADER = ['время', 'логин', 'результат'];
+const STATUSES = ['есть', 'нет', 'не определить'];
+const TOKEN_DAYS = 30;
+const MAX_FAILS = 5;
+const LOCK_MINUTES = 15;
+const TZ = 'Europe/Moscow';
+
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  [[SHEET.marks, MARK_HEADER], [SHEET.added, ADDED_HEADER], [SHEET.logins, LOGIN_HEADER]].forEach(([name, header]) => {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, header.length).setValues([header]);
+      sh.setFrozenRows(1);
+    }
+  });
+  secret_();
+  return 'ok';
+}
+
+function doGet() {
+  return json_({ ok: true, service: 'obhod' });
+}
+
+function doPost(e) {
+  let req;
+  try {
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ ok: false, error: 'bad_request' });
+  }
+  try {
+    return json_(handle_(req));
+  } catch (err) {
+    return json_({ ok: false, error: 'server', message: String((err && err.message) || err) });
+  }
+}
+
+function handle_(req) {
+  if (req.action === 'ping') return { ok: true, serverTime: Date.now() };
+  if (req.action === 'login') return login_(req);
+  const user = checkToken_(req.token);
+  if (!user) return { ok: false, error: 'auth' };
+  if (req.action === 'bootstrap') return Object.assign({ ok: true, user: publicUser_(user), objects: objects_() }, state_(user));
+  if (req.action === 'sync') return sync_(user, Array.isArray(req.ops) ? req.ops : []);
+  return { ok: false, error: 'unknown_action' };
+}
+
+/* ---------- вход ---------- */
+
+function login_(req) {
+  const login = String(req.login == null ? '' : req.login).trim();
+  const pin = String(req.pin == null ? '' : req.pin).trim();
+  const cache = CacheService.getScriptCache();
+  const key = 'fail:' + login;
+  const fails = Number(cache.get(key) || 0);
+  if (fails >= MAX_FAILS) {
+    logLogin_(login, 'заблокирован');
+    return { ok: false, error: 'locked', minutes: LOCK_MINUTES };
+  }
+  const user = users_()[login];
+  if (!user || user.pin !== pin) {
+    cache.put(key, String(fails + 1), LOCK_MINUTES * 60);
+    logLogin_(login, 'неверный PIN');
+    return { ok: false, error: 'wrong', left: Math.max(0, MAX_FAILS - fails - 1) };
+  }
+  cache.remove(key);
+  logLogin_(login, 'вход');
+  const exp = Date.now() + TOKEN_DAYS * 24 * 3600 * 1000;
+  const payload = login + '|' + exp;
+  return { ok: true, token: payload + '|' + sign_(payload), user: publicUser_(user) };
+}
+
+function checkToken_(token) {
+  const parts = String(token || '').split('|');
+  if (parts.length !== 3) return null;
+  const payload = parts[0] + '|' + parts[1];
+  if (sign_(payload) !== parts[2] || Number(parts[1]) < Date.now()) return null;
+  return users_()[parts[0]] || null;
+}
+
+function sign_(payload) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(payload, secret_()));
+}
+
+function secret_() {
+  const props = PropertiesService.getScriptProperties();
+  let s = props.getProperty('SECRET');
+  if (!s) {
+    s = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty('SECRET', s);
+  }
+  return s;
+}
+
+function users_() {
+  const out = {};
+  rows_(SHEET.users).forEach((r) => {
+    const login = String(r['Логин']).trim();
+    if (!login) return;
+    out[login] = {
+      login: login,
+      pin: String(r['PIN']).trim(),
+      role: String(r['Роль'] || 'volunteer').trim(),
+      label: String(r['Подпись'] || login).trim(),
+    };
+  });
+  return out;
+}
+
+function publicUser_(u) {
+  return { login: u.login, role: u.role, label: u.label };
+}
+
+function logLogin_(login, result) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET.logins);
+  if (sh) sh.appendRow([fmt_(Date.now()), txt_(login, 40), result]);
+}
+
+/* ---------- данные ---------- */
+
+function objects_() {
+  return rows_(SHEET.objects).map((r) => ({
+    id: String(r['id']),
+    card: String(r['карточка']),
+    order: Number(r['порядок']),
+    city: String(r['город']),
+    address: String(r['адрес']),
+    name: String(r['название']),
+    kind: String(r['вид']),
+    type: String(r['тип']),
+    lat: Number(r['широта']),
+    lon: Number(r['долгота']),
+    byPoint: String(r['по_точке']) === 'да',
+  }));
+}
+
+function visible_(user, role) {
+  return (user.role === 'test') === (String(role) === 'test');
+}
+
+function state_(user) {
+  const marks = rows_(SHEET.marks).filter((r) => visible_(user, r['роль'])).map((r) => ({
+    op: String(r['op']),
+    ts: Number(r['ts']),
+    login: String(r['логин']),
+    label: String(r['подпись']),
+    id: String(r['id']),
+    card: String(r['карточка']),
+    status: String(r['статус']),
+    comment: String(r['комментарий']),
+    fixName: String(r['название_на_месте']),
+    fixAddress: String(r['адрес_на_месте']),
+  }));
+  const added = rows_(SHEET.added).filter((r) => visible_(user, r['роль'])).map((r) => ({
+    op: String(r['op']),
+    ts: Number(r['ts']),
+    login: String(r['логин']),
+    label: String(r['подпись']),
+    id: String(r['id']),
+    city: String(r['город']),
+    kind: String(r['вид']),
+    type: String(r['тип']),
+    name: String(r['название']),
+    address: String(r['адрес']),
+    lat: Number(r['широта']),
+    lon: Number(r['долгота']),
+    comment: String(r['комментарий']),
+    deleted: String(r['удалён']) === 'да',
+  }));
+  return { marks: marks, added: added, serverTime: Date.now() };
+}
+
+/* ---------- приём отметок ---------- */
+
+function sync_(user, ops) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const marksSh = ss.getSheetByName(SHEET.marks);
+    const addedSh = ss.getSheetByName(SHEET.added);
+    if (!marksSh || !addedSh) throw new Error('Не запущена setup()');
+    const seen = {};
+    rows_(SHEET.marks).forEach((r) => { seen[String(r['op'])] = true; });
+    const addedRows = rows_(SHEET.added);
+    addedRows.forEach((r) => { seen[String(r['op'])] = true; });
+    const objById = {};
+    objects_().forEach((o) => { objById[o.id] = o; });
+    const now = fmt_(Date.now());
+    const newMarks = [];
+    const newAdded = [];
+    const pending = {}; // id -> строка newAdded, если объект добавлен и правится в одной пачке
+    const acked = [];
+    const rejected = [];
+    ops.slice(0, 200).forEach((op) => {
+      const opId = txt_(op && op.op, 64);
+      if (!opId) return;
+      if (seen[opId]) { acked.push(opId); return; }
+      const ts = Number(op.ts) || Date.now();
+      if (op.type === 'mark') {
+        const items = (Array.isArray(op.items) ? op.items : []).filter((it) => objById[it.id] && STATUSES.indexOf(it.status) >= 0);
+        const comment = txt_(op.comment, 1000);
+        if (!items.length || (items.some((it) => it.status === 'не определить') && !comment.trim())) {
+          rejected.push({ op: opId, reason: 'invalid' });
+          return;
+        }
+        items.forEach((it) => {
+          const o = objById[it.id];
+          newMarks.push([fmt_(ts), now, user.login, user.label, user.role, o.city, o.id, o.card, txt_(o.name, 200), o.kind,
+            it.status, comment, txt_(op.fixName, 200), txt_(op.fixAddress, 200), num_(op.lat), num_(op.lon), ts, opId]);
+        });
+      } else if (op.type === 'add' || op.type === 'remove') {
+        const id = txt_(op.id, 40);
+        const idx = addedRows.findIndex((r) => String(r['id']) === id);
+        const row = idx >= 0 ? addedRows[idx] : null;
+        if (row && String(row['логин']) !== user.login && user.role !== 'admin') {
+          rejected.push({ op: opId, reason: 'not_owner' });
+          return;
+        }
+        const lastTs = pending[id] ? Number(pending[id][ADDED_HEADER.indexOf('ts')]) : row ? Number(row['ts']) : 0;
+        if (op.type === 'add' && lastTs > ts) { // повтор старой правки после потерянного ответа: новая уже записана
+          seen[opId] = true;
+          acked.push(opId);
+          return;
+        }
+        if (op.type === 'remove') {
+          if (pending[id]) pending[id][ADDED_HEADER.indexOf('удалён')] = 'да';
+          else if (row) setCell_(addedSh, idx + 2, ADDED_HEADER.indexOf('удалён') + 1, 'да');
+        } else {
+          const name = txt_(op.name, 200);
+          if (!name.trim() || !op.kind) {
+            rejected.push({ op: opId, reason: 'invalid' });
+            return;
+          }
+          const values = [fmt_(ts), now, user.login, user.label, user.role, txt_(op.city, 40), id, txt_(op.kind, 60),
+            txt_(op.objType, 120), name, txt_(op.address, 200), num_(op.lat), num_(op.lon), txt_(op.comment, 1000), '', ts, opId];
+          if (pending[id]) pending[id].splice(0, values.length, ...values);
+          else if (row) addedSh.getRange(idx + 2, 1, 1, values.length).setValues([values]);
+          else {
+            pending[id] = values;
+            newAdded.push(values);
+          }
+        }
+      } else {
+        rejected.push({ op: opId, reason: 'unknown_type' });
+        return;
+      }
+      seen[opId] = true;
+      acked.push(opId);
+    });
+    append_(marksSh, newMarks);
+    append_(addedSh, newAdded);
+    return Object.assign({ ok: true, acked: acked, rejected: rejected }, state_(user));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ---------- служебное ---------- */
+
+function rows_(name) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const values = sh.getDataRange().getValues();
+  const header = values[0].map((h) => String(h).trim());
+  return values.slice(1).map((v) => {
+    const r = {};
+    header.forEach((h, i) => { r[h] = v[i]; });
+    return r;
+  });
+}
+
+function append_(sh, rows) {
+  if (!rows.length) return;
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+}
+
+function setCell_(sh, row, col, value) {
+  sh.getRange(row, col, 1, 1).setValues([[value]]);
+}
+
+function txt_(v, max) {
+  let s = String(v == null ? '' : v).slice(0, max || 500);
+  if (/^[=+\-@]/.test(s)) s = "'" + s; // текст волонтёра не должен стать формулой
+  return s;
+}
+
+function num_(v) {
+  const n = Number(v);
+  return v === null || v === '' || v === undefined || !isFinite(n) ? '' : Math.round(n * 1e6) / 1e6;
+}
+
+function fmt_(ts) {
+  return Utilities.formatDate(new Date(ts), TZ, 'dd.MM.yyyy HH:mm:ss');
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
