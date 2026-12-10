@@ -10,6 +10,7 @@ const CODE = path.join(import.meta.dirname, 'Code.gs')
 function cellValue(v) {
   if (typeof v !== 'string') return v ?? ''
   if (v.startsWith("'")) return v.slice(1)
+  if (/^[=+@]/.test(v)) return `#FORMULA ${v}` // как в Sheets: без апострофа текст стал бы формулой; тесты это ловят
   if (/^-?\d+(\.\d+)?$/.test(v) && v.length < 16) return Number(v)
   return v
 }
@@ -77,6 +78,9 @@ export function createRuntime({ dataPath, statePath }) {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     Utilities: {
       computeHmacSha256Signature: (v, k) => Array.from(crypto.createHmac('sha256', k).update(v, 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)),
+      DigestAlgorithm: { MD5: 'md5' },
+      Charset: { UTF_8: 'utf8' },
+      computeDigest: (alg, v) => Array.from(crypto.createHash(alg).update(String(v), 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)),
       base64EncodeWebSafe: (bytes) => Buffer.from(bytes.map((b) => b & 255)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
       getUuid: () => crypto.randomUUID(),
       formatDate: (d, tz) => {

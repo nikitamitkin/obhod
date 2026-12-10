@@ -64,6 +64,10 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
   const canSave = !readOnly && kind && name.trim() && lat != null && lon != null
 
   const save = () => {
+    if (!canSave) {
+      toast(lat == null ? 'Укажите место: «На карте» или «Где я»' : !kind ? 'Выберите вид' : 'Впишите название', { id: 'add-missing' })
+      return
+    }
     enqueue({
       type: 'add',
       op: uid(),
@@ -100,18 +104,16 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
             <X className="size-5" />
           </button>
           <DrawerTitle className="text-xl font-semibold">{e ? (readOnly ? 'Добавлен на месте' : 'Добавленный объект') : 'Новый объект'}</DrawerTitle>
-          <DrawerDescription className="mt-1 text-sm">
-            {e ? `${e.label}, ${when(e.ts)}${e.pending ? ', ждёт отправки' : ''}` : 'Объект нужного вида, которого нет в списке. Без фотографий.'}
-          </DrawerDescription>
+          {e && <DrawerDescription className="mt-1 text-sm">{`${e.label}, ${when(e.ts)}`}</DrawerDescription>}
         </div>
 
         <div className="space-y-2">
           <Label>Место</Label>
           <div className="text-sm">
-            {lat != null ? draft.near ? `Точка у дома ${draft.near}` : 'Точка на карте, рядом нет дома с адресом' : <span className="text-muted-foreground">Точка не указана</span>}
+            {lat != null ? draft.near ? `У дома ${draft.near}` : 'Рядом нет дома с адресом' : <span className="text-muted-foreground">Точка не указана</span>}
           </div>
           {draft.warn && <div className="rounded-md border border-neutral-900 px-2 py-1.5 text-sm font-medium">{draft.warn}</div>}
-          {readOnly && e && <div className="text-sm text-muted-foreground">Изменить или удалить объект может только {e.label} или координатор.</div>}
+          {readOnly && e && <div className="text-sm text-muted-foreground">Изменить может только {e.label} или координатор</div>}
           {!readOnly && (
             <div className="grid grid-cols-2 gap-2">
               <Button variant="outline" className="h-11" onClick={() => onPick(current())}>
@@ -125,9 +127,7 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
         </div>
 
         <div className="space-y-2">
-          <Label>
-            Вид объекта <span className="font-normal text-muted-foreground">(можно несколько: магазин с алкоголем и табаком)</span>
-          </Label>
+          <Label>Вид</Label>
           <div className="grid grid-cols-2 gap-2" role="group" aria-label="Вид объекта">
             {KINDS.map((k) => {
               const on = kinds.includes(k)
@@ -149,10 +149,8 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="otype">
-            Тип <span className="font-normal text-muted-foreground">(по желанию)</span>
-          </Label>
-          <Input id="otype" list="types" value={objType} disabled={readOnly} onChange={(ev) => setObjType(ev.target.value)} className="h-12 text-base" placeholder="например, кафе или аптека" />
+          <Label htmlFor="otype">Тип</Label>
+          <Input id="otype" list="types" value={objType} disabled={readOnly} onChange={(ev) => setObjType(ev.target.value)} className="h-12 text-base" placeholder="кафе, аптека" />
           <datalist id="types">
             {types.map((t) => (
               <option key={t} value={t} />
@@ -171,9 +169,7 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="ocomm">
-            Комментарий <span className="font-normal text-muted-foreground">(по желанию)</span>
-          </Label>
+          <Label htmlFor="ocomm">Комментарий</Label>
           <Textarea id="ocomm" value={comment} disabled={readOnly} onChange={(ev) => setComment(ev.target.value)} rows={2} className="text-base" placeholder="вход со двора, 2-й этаж" />
         </div>
 
@@ -190,10 +186,9 @@ function AddBody({ draft, city, objects, onClose, onPick, onLocate }: Props & { 
           </Button>
         ) : (
           <>
-            <Button className="h-12 w-full text-base" disabled={!canSave} onClick={save}>
+            <Button className="h-12 w-full text-base aria-disabled:opacity-50" aria-disabled={!canSave} onClick={save}>
               {e ? 'Сохранить изменения' : 'Добавить'}
             </Button>
-            {!canSave && <p className="mt-2 text-center text-xs text-muted-foreground">{lat == null ? 'Укажите место на карте или нажмите «Где я»' : !kind ? 'Выберите вид объекта' : 'Впишите название'}</p>}
           </>
         )}
       </div>

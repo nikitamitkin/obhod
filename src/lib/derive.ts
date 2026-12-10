@@ -116,7 +116,7 @@ export function cardState(card: Card, latest: Map<string, Mark>): CardState {
   if (st.some((s) => !s)) return 'partial'
   if (st.some((s) => s === 'не определить')) return 'unknown'
   if (st.every((s) => s === 'нет')) return 'no'
-  return 'yes' // объект на месте; в магазине «нет» по части строк — обычное дело
+  return 'yes' // объект на месте; в магазине «нет» по части строк бывает часто
 }
 
 export const isDone = (s: CardState) => s !== 'todo' && s !== 'partial'

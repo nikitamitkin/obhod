@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, CircleHelp, Layers, List, LocateFixed, Maximize2, Minimize2, Plus, Scan, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Layers, List, LocateFixed, Maximize2, Minimize2, Plus, Scan, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,7 @@ import { useRoute } from '@/lib/route'
 import { useStore } from '@/lib/store'
 import type { Added, Card, CardState } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { distToRing, inPolygon, matches, plural, when } from '@/lib/util'
+import { distToRing, inPolygon, matches } from '@/lib/util'
 import { AddDrawer, type AddDraft } from './AddDrawer'
 import { AppMenu, RejectedBanner, StatusIcon, SyncButton } from './bits'
 import { CardDrawer, type Mate } from './CardDrawer'
@@ -104,7 +104,6 @@ export function CityScreen({ code }: { code: string }) {
   const [draft, setDraft] = useState<AddDraft | null>(null)
   const [picking, setPicking] = useState<AddDraft | null>(null)
   const [underlay, setUnderlay] = useState(false)
-  const [legend, setLegend] = useState(false)
   const [peek, setPeek] = useState<string | null>(null)
   const [houseKey, setHouseKey] = useState<string | null>(null)
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -414,7 +413,7 @@ export function CityScreen({ code }: { code: string }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-base leading-tight font-semibold">{city}</div>
           <div className="truncate text-xs text-muted-foreground">
-            {sel.length ? `Кв. ${[...sel].sort((a, b) => a - b).join(', ')}: проверено ${checked} из ${mine.length}` : `Проверено ${checked} из ${cards.length}`}
+            Проверено {checked} из {mine.length}
           </div>
         </div>
         <SyncButton />
@@ -491,9 +490,6 @@ export function CityScreen({ code }: { code: string }) {
             <MapButton label="Подложка OpenStreetMap" onClick={() => setUnderlay((v) => !v)} active={underlay}>
               <Layers />
             </MapButton>
-            <MapButton label="Что значат знаки" onClick={() => setLegend((v) => !v)} active={legend}>
-              <CircleHelp />
-            </MapButton>
           </div>
         )}
 
@@ -530,9 +526,8 @@ export function CityScreen({ code }: { code: string }) {
         )}
         {picking && (
           <div className="absolute inset-x-2 bottom-2 z-[500] rounded-xl border bg-background p-2 shadow-lg">
-            <p className="px-1 text-sm">Сдвиньте карту, чтобы перекрестие встало на объект</p>
-            <p className="px-1 text-sm font-medium">{pickNear ? `Перекрестие у дома ${pickNear}` : 'Под перекрестием нет дома с адресом'}</p>
-            <p className="px-1 pb-2 text-sm">{pickWarn}</p>
+            <p className="px-1 pb-2 text-sm font-medium">{pickNear ? `У дома ${pickNear}` : 'Наведите перекрестие на объект'}</p>
+            {pickWarn && <p className="px-1 pb-2 text-sm">{pickWarn}</p>}
             <div className="grid grid-cols-2 gap-2">
               <Button
                 variant="outline"
@@ -562,7 +557,7 @@ export function CityScreen({ code }: { code: string }) {
           <div className="shrink-0 space-y-2 border-b px-3 pt-2 pb-2">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Название, улица или номер" className="h-11 pr-10 pl-9 text-base" enterKeyHint="search" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Поиск" className="h-11 pr-10 pl-9 text-base" enterKeyHint="search" />
               {query && (
                 <button className="absolute top-1/2 right-1 flex size-9 -translate-y-1/2 items-center justify-center" onClick={() => setQuery('')} aria-label="Очистить">
                   <X className="size-4" />
@@ -573,15 +568,14 @@ export function CityScreen({ code }: { code: string }) {
               {chip('all', 'Все')}
               {chip('todo', 'Осталось')}
               {chip('done', 'Проверено')}
-              {chip('unknown', 'Не определить')}
-              {chip('new', 'Добавлены')}
+              {(counts.unknown > 0 || filter === 'unknown') && chip('unknown', 'Не определить')}
+              {(counts.new > 0 || filter === 'new') && chip('new', 'Добавлены')}
             </div>
             {(data?.quarters?.length ?? 0) > 1 && (
               <div className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 pb-0.5 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none]">
                 <span className="shrink-0 text-xs text-muted-foreground">Мои кварталы</span>
                 {data!.quarters.map((q) => {
                   const on = sel.includes(q.n)
-                  const n = cards.filter((c) => where.q.get(c.id) === q.n).length
                   return (
                     <button
                       key={q.n}
@@ -589,7 +583,7 @@ export function CityScreen({ code }: { code: string }) {
                       onClick={() => setSel((p) => (on ? p.filter((x) => x !== q.n) : [...p, q.n]))}
                       className={cn('h-9 shrink-0 rounded-md border px-3 text-sm font-medium whitespace-nowrap', on ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300 bg-white active:bg-neutral-100')}
                     >
-                      кв. {q.n} <span className={on ? 'text-neutral-300' : 'text-muted-foreground'}>{n}</span>
+                      кв. {q.n}
                     </button>
                   )
                 })}
@@ -639,9 +633,8 @@ export function CityScreen({ code }: { code: string }) {
                       <div className="min-w-0 flex-1">
                         <div className={cn('truncate text-[15px] font-medium', isDone(s) && 'text-neutral-500')}>{lm?.fixName || c.name}</div>
                         <div className="truncate text-xs text-muted-foreground">{[...new Set(c.rows.map((r) => short(r.kind)))].join(' · ')}</div>
-                        {drafts[c.id] && <div className="text-xs font-medium text-neutral-900">Черновик: ответы не сохранены</div>}
+                        {drafts[c.id] && <div className="text-xs font-medium text-neutral-900">Черновик</div>}
                         {s === 'unknown' && lm?.comment && <div className="truncate text-xs text-neutral-700">{lm.comment}</div>}
-                        {lm?.pending && <div className="text-xs text-neutral-600">Ждёт отправки</div>}
                       </div>
                       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                     </button>
@@ -697,16 +690,6 @@ export function CityScreen({ code }: { code: string }) {
         onStep={step}
         onShowOnMap={showOnMap}
       />
-      <Drawer open={legend} onOpenChange={setLegend}>
-        <DrawerContent className="max-h-[85dvh]">
-          <DrawerHeader className="text-left">
-            <DrawerTitle>Что значат знаки на карте</DrawerTitle>
-          </DrawerHeader>
-          <div className="overflow-y-auto px-4 pb-6">
-            <Legend onClose={() => setLegend(false)} />
-          </div>
-        </DrawerContent>
-      </Drawer>
       <Drawer
         open={!!pointCards}
         onOpenChange={(v) => {
@@ -718,10 +701,6 @@ export function CityScreen({ code }: { code: string }) {
         <DrawerContent className="max-h-[80dvh]">
           <DrawerHeader className="text-left">
             <DrawerTitle>{openKey && pointCards ? titleOf(openKey, pointCards) : ''}</DrawerTitle>
-            <p className="text-sm text-muted-foreground">
-              В списке {pointCards?.length ?? 0} {plural(pointCards?.length ?? 0, 'объект', 'объекта', 'объектов')}
-              {openKey && addedIn.get(openKey)?.length ? `, добавлено на месте: ${addedIn.get(openKey)!.length}` : ''}
-            </p>
           </DrawerHeader>
           <div className="overflow-y-auto pb-6">
             {pointCards?.map((c) => (
@@ -815,42 +794,8 @@ function AddedRow({ a, onClick }: { a: Added; onClick: () => void }) {
           {shortList(a.kind)}
           {a.address ? ` · ${a.address}` : ''}
         </div>
-        <div className="truncate text-xs text-neutral-600">
-          {a.label}, {when(a.ts)}
-          {a.pending ? ', ждёт отправки' : ''}
-        </div>
       </div>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </button>
-  )
-}
-
-function Legend({ onClose }: { onClose: () => void }) {
-  const row = (icon: React.ReactNode, text: string) => (
-    <div className="flex items-center gap-2.5">
-      <span className="flex w-8 shrink-0 justify-center">{icon}</span>
-      <span>{text}</span>
-    </div>
-  )
-  const dot = (cls: string, label = '') => <span className={cn('pt', cls)} style={{ width: 24, height: 24, fontSize: 11 }}>{label}</span>
-  return (
-    <div className="space-y-2 text-[15px]">
-      {row(dot('pt-todo'), 'ещё не проверен')}
-      {row(dot('pt-partial'), 'ответили не на все строки')}
-      {row(dot('pt-yes', '✓'), 'проверен, объект на месте')}
-      {row(dot('pt-no', '✕'), 'проверен, объекта нет')}
-      {row(dot('pt-unknown', '?'), 'есть «не определить»: вернуться позже')}
-      {row(dot('pt-todo', '3'), 'дом, где несколько объектов')}
-      {row(dot('pt-housepart', '3'), 'в доме проверено не всё')}
-      {row(dot('pt-new', '+'), 'добавлен на месте')}
-      {row(<span className="block h-4 w-6 border border-neutral-900 bg-white" />, 'в доме есть что проверить')}
-      {row(<span className="block h-4 w-6 border border-neutral-500 bg-[#b5b5b5]" />, 'в доме всё проверено')}
-      {row(<span className="block w-7 border-t-2 border-dashed border-neutral-700" />, 'граница квартала')}
-      {row(<span className="block w-7 border-t-[3px] border-neutral-900" />, 'ваши кварталы')}
-      {row(<span className="block size-3 rounded-full border-2 border-neutral-900 opacity-50" />, 'объект не из ваших кварталов')}
-      <Button variant="outline" className="mt-3 h-11 w-full" onClick={onClose}>
-        Понятно
-      </Button>
-    </div>
   )
 }

@@ -6,7 +6,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/compone
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { RETAIL_HINT, short } from '@/lib/kinds'
+import { short } from '@/lib/kinds'
 import { useStore } from '@/lib/store'
 import { type Card, type Mark, type Slot, STATUSES, type Status } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -103,6 +103,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
     setFixAddress(initial.fixAddress)
   }
   const [showMates, setShowMates] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const copyFrom = (m: Mate) => {
     setSt((p) => ({ ...p, ...Object.fromEntries(slots.filter((r) => m.byKind[r.kind]).map((r) => [r.id, m.byKind[r.kind]])) }))
     const tag = `Та же организация, что ${m.id}`
@@ -139,7 +140,10 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
 
   const save = (next: boolean) => {
     if (!canSave) {
-      if (dirty || left > 0) showMissing()
+      if (left > 0 || needComment) showMissing()
+      // ничего не меняли: просто закрыть или идти дальше
+      else if (next) onStep(1, { onlyTodo: true })
+      else onClose()
       return
     }
     setDraft(card.id, null)
@@ -157,7 +161,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
       lon: position?.lon,
     })
     const off = !navigator.onLine || ['offline', 'error'].includes(useStore.getState().syncState)
-    toast.success(off ? 'Сохранено в телефоне, отправим при появлении сети' : 'Отметка сохранена')
+    toast.success(off ? 'Сохранено в телефоне, уйдёт при появлении сети' : 'Сохранено')
     if (next) onStep(1, { onlyTodo: true })
     else onClose()
   }
@@ -190,7 +194,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
           <ChevronLeft className="size-5" />
         </Button>
         <div className="flex-1 text-center text-xs text-muted-foreground">
-          {card.id} · {index + 1} из {total}
+          {index + 1} из {total}
         </div>
         <Button variant="ghost" size="icon" className="size-11" onClick={() => step(1)} disabled={index >= total - 1} aria-label="Следующий">
           <ChevronRight className="size-5" />
@@ -215,7 +219,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
         )}
         {draft && dirty && (
           <div className="mb-2 flex items-center gap-2 rounded-md border border-neutral-900 px-2 py-1.5 text-sm">
-            <span className="flex-1">Черновик: ответы ещё не сохранены</span>
+            <span className="flex-1">Черновик</span>
             <button className="h-8 rounded px-2 underline" onClick={resetDraft}>
               Сбросить
             </button>
@@ -225,7 +229,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
         {fixedName && <div className="text-sm text-muted-foreground">в списке: {card.name}</div>}
         <DrawerDescription asChild>
           <div className="mt-1 text-[15px] text-neutral-700">
-            {house && house !== card.address ? (
+            {house && sameAddress(house, card.address) === false ? (
               <>
                 {house}
                 <span className="block text-sm text-muted-foreground">в списке: {card.address}</span>
@@ -234,7 +238,7 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
               card.address
             )}
             {types && <span className="block text-sm text-muted-foreground">{types}</span>}
-            {card.byPoint && <span className="mt-1 block text-sm text-muted-foreground">Ищите по точке на карте: объект может быть не в доме.</span>}
+            {card.byPoint && <span className="mt-1 block text-sm text-muted-foreground">Ищите по точке на карте</span>}
           </div>
         </DrawerDescription>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -248,34 +252,14 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
             Не попасть внутрь
           </Button>
         </div>
-        <p className="mt-2 text-xs leading-snug text-muted-foreground">
-          Есть: работает, продают. Нет: нет на месте или не продают. Не определить: проверить нельзя, напишите почему.
-        </p>
-
-        {retail.length > 0 && (
-          <div className="mt-5">
-            <div className="text-[15px] font-semibold">Что здесь есть</div>
-            <p className="mb-3 text-sm text-muted-foreground">Зайдите внутрь и ответьте по каждой строке.</p>
-            <div className="space-y-4">
-              {retail.map((r) => (
-                <SlotRow key={r.id} slot={r} value={st[r.id]} onChange={(s) => setSt((p) => ({ ...p, [r.id]: s }))} title={short(r.kind)} hint={RETAIL_HINT[r.kind]} />
-              ))}
-            </div>
-          </div>
-        )}
-        {other.length > 0 && (
-          <div className="mt-5 space-y-4">
-            {other.map((r) => (
-              <SlotRow key={r.id} slot={r} value={st[r.id]} onChange={(s) => setSt((p) => ({ ...p, [r.id]: s }))} title={short(r.kind)} hint={r.type} />
-            ))}
-          </div>
-        )}
+        <div className="mt-5 space-y-4">
+          {[...retail, ...other].map((r) => (
+            <SlotRow key={r.id} slot={r} value={st[r.id]} onChange={(s) => setSt((p) => ({ ...p, [r.id]: s }))} title={short(r.kind)} />
+          ))}
+        </div>
 
         <div className="mt-5 space-y-2">
-          <Label htmlFor="comment">
-            Комментарий
-            {anyUnknown ? <span className="font-normal text-muted-foreground"> (обязательно: почему не определить)</span> : <span className="font-normal text-muted-foreground"> (по желанию)</span>}
-          </Label>
+          <Label htmlFor="comment">{anyUnknown ? 'Почему не определить?' : 'Комментарий'}</Label>
           <Textarea id="comment" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} className="text-base" aria-invalid={needComment && left === 0} />
           {(anyUnknown || anyNo) && (
             <div className="flex flex-wrap gap-2">
@@ -321,17 +305,14 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
         {mates.length > 0 && (
           <div className="mt-3">
             <Button variant="link" className="h-9 px-0" onClick={() => setShowMates((v) => !v)}>
-              Это та же организация, что другая запись в доме?
+              Та же организация, что другая запись в доме?
             </Button>
             {showMates && (
               <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">Ответы скопируются из выбранной записи, если она уже отмечена, и в комментарии появится её номер.</p>
                 {mates.map((m) => (
                   <button key={m.id} type="button" onClick={() => copyFrom(m)} className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm active:bg-neutral-100">
-                    <span className="flex-1">
-                      {m.name} <span className="text-muted-foreground">· {m.id}</span>
-                    </span>
-                    <span className="text-xs text-muted-foreground">{Object.values(m.byKind).some(Boolean) ? 'отмечена' : 'не отмечена'}</span>
+                    <span className="flex-1">{m.name}</span>
+                    {Object.values(m.byKind).some(Boolean) && <Check className="size-4 text-muted-foreground" aria-label="отмечена" />}
                   </button>
                 ))}
               </div>
@@ -340,9 +321,11 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
         )}
 
         {history.length > 0 && (
-          <div className="mt-6">
-            <div className="mb-2 text-sm font-semibold">История отметок</div>
-            <ul className="space-y-2">
+          <div className="mt-3">
+            <Button variant="link" className="h-9 px-0" onClick={() => setShowHistory((v) => !v)}>
+              История отметок: {history.length}
+            </Button>
+            {showHistory && <ul className="space-y-2">
               {history.map((h) => (
                 <li key={h[0].op} className="rounded-lg bg-neutral-100 px-3 py-2 text-sm">
                   <div className="flex items-center gap-2">
@@ -362,33 +345,36 @@ function CardBody({ card, mates, house, index, total, marks, position, onClose, 
                   {(h[0].fixName || h[0].fixAddress) && <div className="text-neutral-700">Исправлено: {[h[0].fixName, h[0].fixAddress].filter(Boolean).join(', ')}</div>}
                 </li>
               ))}
-            </ul>
+            </ul>}
           </div>
         )}
       </div>
 
       <div className="grid grid-cols-2 gap-2 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <Button variant="outline" className="h-12 text-base" aria-disabled={!canSave} onClick={() => save(false)}>
+        <Button variant="outline" className="h-12 text-base aria-disabled:opacity-50" aria-disabled={left > 0 || needComment} onClick={() => save(false)}>
           Сохранить
         </Button>
-        <Button className="h-12 text-base" aria-disabled={!canSave} onClick={() => save(true)}>
+        <Button className="h-12 text-base aria-disabled:opacity-50" aria-disabled={left > 0 || needComment} onClick={() => save(true)}>
           Сохранить, дальше
         </Button>
-        <p className="col-span-2 h-4 text-center text-xs leading-4 text-muted-foreground">
-          {left > 0 ? (slots.length > 1 ? `Не отвечено: ${missing.join(', ')}` : 'Выберите ответ') : needComment ? 'Напишите, почему не удалось определить' : !dirty ? 'Ответы уже сохранены' : 'Изменения не сохранены'}
-        </p>
+        {(left > 0 && slots.length > 1 && left < slots.length) || needComment ? (
+          <p className="col-span-2 text-center text-xs leading-4 text-muted-foreground">{needComment && left === 0 ? 'Напишите, почему не определить' : `Не отвечено: ${missing.join(', ')}`}</p>
+        ) : null}
       </div>
     </div>
   )
 }
 
-function SlotRow({ slot, value, onChange, title, hint }: { slot: Slot; value?: Status; onChange: (s: Status) => void; title: string; hint?: string }) {
+/** «площадь В.И.Ленина, 5» и «Площадь В. И. Ленина, 5» считаем одним адресом и строку «в списке» не показываем. */
+function sameAddress(a: string, b: string) {
+  const norm = (x: string) => x.toLowerCase().replace(/ё/g, 'е').replace(/[\s.,]/g, '')
+  return norm(a) === norm(b)
+}
+
+function SlotRow({ slot, value, onChange, title }: { slot: Slot; value?: Status; onChange: (s: Status) => void; title: string }) {
   return (
     <div>
-      <div className="mb-2 leading-tight">
-        <span className="font-medium">{title}</span>
-        {hint && <span className="text-sm text-muted-foreground"> · {hint}</span>}
-      </div>
+      <div className="mb-2 leading-tight font-medium">{title}</div>
       <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={title} data-slot-id={slot.id}>
         {STATUSES.map((s) => {
           const on = value === s

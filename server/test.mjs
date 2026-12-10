@@ -55,6 +55,24 @@ r = call({ action: 'sync', token: ok2.token, ops: [{ op: 'op5', type: 'remove', 
 assert.equal(r.rejected[0].reason, 'not_owner')
 r = call({ action: 'sync', token: ok.token, ops: [{ op: 'op6', type: 'remove', ts: 3000, id: 'ARH-N-AAAAA' }] })
 assert.equal(r.added[0].deleted, true)
+// «Новые» — журнал: добавление, правка и удаление отдельными строками, автор объекта сохраняется
+const nh = rt.sheet('Новые')[0]
+const journal = rt.sheet('Новые').slice(1).filter((x) => x[nh.indexOf('id')] === 'ARH-N-AAAAA')
+assert.deepEqual(journal.map((x) => x[nh.indexOf('действие')]), ['добавлен', 'изменён', 'удалён'], 'журнал «Новых»: каждая правка отдельной строкой')
+assert.equal(journal[2][nh.indexOf('название')], 'Ларёк у дома 5', 'строка удаления хранит последнее состояние')
+assert.equal(String(r.added[0].login), String(vol[0]), 'автор объекта: тот, кто добавил')
+// координатор правит чужой объект: строка от его имени, автор прежний; текст «=…» остаётся текстом и при удалении
+const adm = users.find((u) => u[2] === 'admin')
+const okA = call({ action: 'login', login: adm[0], pin: adm[1] })
+call({ action: 'sync', token: ok.token, ops: [{ op: 'op7a', type: 'add', ts: 4000, id: 'ARH-N-BBBBB', city: 'Архангельск', kind: 'Табак', name: '=2+2', lat: 64.5, lon: 40.5 }] })
+r = call({ action: 'sync', token: okA.token, ops: [{ op: 'op7b', type: 'add', ts: 5000, id: 'ARH-N-BBBBB', city: 'Архангельск', kind: 'Табак, Алкоголь', name: '=2+2', lat: 64.5, lon: 40.5 }] })
+const bb = r.added.find((x) => x.id === 'ARH-N-BBBBB')
+assert.ok(bb.kind === 'Табак, Алкоголь' && String(bb.login) === String(vol[0]), 'правка координатора принята, автор прежний')
+call({ action: 'sync', token: okA.token, ops: [{ op: 'op7c', type: 'remove', ts: 6000, id: 'ARH-N-BBBBB' }] })
+const lastAdded = rt.sheet('Новые').at(-1)
+assert.ok(String(lastAdded[nh.indexOf('логин')]) === String(adm[0]) && lastAdded[nh.indexOf('действие')] === 'удалён', 'удаление записано от координатора')
+assert.equal(lastAdded[nh.indexOf('название')], '=2+2', 'формула при удалении осталась текстом')
+assert.ok(!JSON.stringify([rt.sheet('Отметки'), rt.sheet('Новые'), rt.sheet('Входы')]).includes('#FORMULA'), 'ни одна запись не стала формулой')
 
 // у магазина можно отметить вид, которого у карточки в списке нет; у школы нельзя
 const shop = boot.objects.find((o) => o.kind === 'Продуктовые магазины')
@@ -99,5 +117,19 @@ rt.setHeader('Входы', ['время', 'логин', 'результат'])
 rt.setMaxColumns('Входы', 3)
 const rt2 = createRuntime({ dataPath, statePath })
 assert.deepEqual(Array.from(rt2.sheet('Входы')[0]), ['время', 'логин', 'результат', 'телефон', 'устройство'], 'заголовок старого листа дописан')
+
+// правка координатора в листе «Объекты» доходит до телефона без нового входа
+assert.ok(boot.objVer, 'отпечаток списка при загрузке')
+r = call({ action: 'sync', token: ok.token, ops: [], objVer: boot.objVer })
+assert.ok(!r.objects && !r.objVer, 'список не меняли: заново не шлём')
+const rt3 = createRuntime({ dataPath, statePath })
+const objSheet = rt3.sheet('Объекты')
+objSheet[1][objSheet[0].indexOf('название')] = 'Исправлено координатором'
+const call3 = (o) => JSON.parse(rt3.post(JSON.stringify(o)))
+r = call3({ action: 'sync', token: ok.token, ops: [], objVer: boot.objVer })
+assert.ok(r.objVer && r.objVer !== boot.objVer && r.objects.length === 330, 'список поменяли: сервер шлёт его заново')
+assert.ok(r.objects.some((o) => o.name === 'Исправлено координатором'), 'в новом списке правка координатора')
+r = call3({ action: 'sync', token: ok.token, ops: [], objVer: r.objVer })
+assert.ok(!r.objects, 'после обновления снова не шлём')
 
 console.log('Code.gs: все проверки пройдены;', 'строк в «Отметки»:', marks.length - 1, '; в «Входы»:', rt.sheet('Входы').length - 1)

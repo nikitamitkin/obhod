@@ -6,7 +6,7 @@
  *   «Объекты»       объекты участков (загружается из xlsx, признака «в базе» нет: обход вслепую);
  *   «Пользователи»  логин, PIN, роль (admin, volunteer, test), подпись в приложении, заметка;
  *   «Отметки»       журнал: каждая отметка отдельной строкой, ничего не перезаписывается;
- *   «Новые»         объекты, которые волонтёры добавили на месте;
+ *   «Новые»         журнал объектов, которые волонтёры добавили на месте: добавление, каждая правка и удаление отдельной строкой;
  *   «Входы»         попытки входа.
  * Листы «Отметки», «Новые» и «Входы» создаёт функция setup(), её нужно запустить один раз.
  *
@@ -14,6 +14,8 @@
  * id отметки «карточка:код» (ARH-017:ALC): так видно, где в списке не хватает вида.
  *
  * Отметки тестовых логинов (роль test) видят только тестовые логины, в обработке их отбрасывают.
+ * Правки в листе «Объекты» доходят до телефонов сами: в каждом ответе отпечаток списка (objVer), при расхождении сервер шлёт список заново.
+ * Запрос без новых отметок читает таблицу без блокировки: блокировка нужна только записи, иначе фоновые обновления встают в очередь.
  * Страница шлёт POST с телом JSON и типом text/plain, чтобы браузер не делал предварительный запрос CORS.
  */
 
@@ -21,7 +23,8 @@ const SHEET = { objects: 'Объекты', users: 'Пользователи', ma
 const MARK_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'карточка', 'название',
   'вид', 'статус', 'комментарий', 'название_на_месте', 'адрес_на_месте', 'широта_волонтёра', 'долгота_волонтёра', 'ts', 'op', 'телефон'];
 const ADDED_HEADER = ['время_отметки', 'время_отправки', 'логин', 'подпись', 'роль', 'город', 'id', 'вид', 'тип', 'название',
-  'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op', 'телефон'];
+  'адрес', 'широта', 'долгота', 'комментарий', 'удалён', 'ts', 'op', 'телефон', 'действие'];
+const ACTION = { add: 'добавлен', edit: 'изменён', remove: 'удалён' };
 const LOGIN_HEADER = ['время', 'логин', 'результат', 'телефон', 'устройство']; // телефон: случайный номер устройства из браузера
 const STATUSES = ['есть', 'нет', 'не определить'];
 const RETAIL = { PROD: 'Продуктовые магазины', ALC: 'Алкоголь', TOB: 'Табак', FOOD: 'Общепит' };
@@ -74,8 +77,11 @@ function handle_(req) {
   if (req.action === 'login') return login_(req);
   const user = checkToken_(req.token);
   if (!user) return { ok: false, error: 'auth' };
-  if (req.action === 'bootstrap') return Object.assign({ ok: true, user: publicUser_(user), objects: objects_() }, state_(user));
-  if (req.action === 'sync') return sync_(user, Array.isArray(req.ops) ? req.ops : [], txt_(req.dev, 16));
+  if (req.action === 'bootstrap') {
+    const pack = objectsPack_();
+    return Object.assign({ ok: true, user: publicUser_(user), objects: pack.objects, objVer: pack.ver }, state_(user));
+  }
+  if (req.action === 'sync') return sync_(user, Array.isArray(req.ops) ? req.ops : [], txt_(req.dev, 16), String(req.objVer || ''));
   return { ok: false, error: 'unknown_action' };
 }
 
@@ -169,6 +175,13 @@ function objects_() {
   }));
 }
 
+/** Список объектов и его отпечаток: по отпечатку телефон узнаёт, что координатор поправил лист «Объекты». */
+function objectsPack_() {
+  const objects = objects_();
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(objects), Utilities.Charset.UTF_8);
+  return { objects: objects, ver: Utilities.base64EncodeWebSafe(digest).slice(0, 12) };
+}
+
 function visible_(user, role) {
   return (user.role === 'test') === (String(role) === 'test');
 }
@@ -186,11 +199,11 @@ function state_(user) {
     fixName: String(r['название_на_месте']),
     fixAddress: String(r['адрес_на_месте']),
   }));
-  const added = rows_(SHEET.added).filter((r) => visible_(user, r['роль'])).map((r) => ({
+  const added = foldAdded_(rows_(SHEET.added).filter((r) => visible_(user, r['роль']))).map(({ first, r }) => ({
     op: String(r['op']),
     ts: Number(r['ts']),
-    login: String(r['логин']),
-    label: String(r['подпись']),
+    login: String(first['логин']),
+    label: String(first['подпись']),
     id: String(r['id']),
     city: String(r['город']),
     kind: String(r['вид']),
@@ -205,9 +218,32 @@ function state_(user) {
   return { marks: marks, added: added, serverTime: Date.now() };
 }
 
+/** Журнал «Новых» по объектам: first это строка добавления (автор), r это последняя по времени строка (текущее состояние). */
+function foldAdded_(rows) {
+  const by = {};
+  const order = [];
+  rows.forEach((r) => {
+    const id = String(r['id']);
+    if (!id) return;
+    const e = by[id];
+    if (!e) {
+      by[id] = { first: r, r: r };
+      order.push(id);
+      return;
+    }
+    if (Number(r['ts']) < Number(e.first['ts'])) e.first = r;
+    if (Number(r['ts']) >= Number(e.r['ts'])) e.r = r;
+  });
+  return order.map((id) => by[id]);
+}
+
 /* ---------- приём отметок ---------- */
 
-function sync_(user, ops, dev) {
+function sync_(user, ops, dev, objVer) {
+  const pack = objectsPack_();
+  // пустой лист (координатор перезаливает объекты) не шлём: телефон не потеряет список
+  const fresh = objVer === pack.ver || !pack.objects.length ? {} : { objects: pack.objects, objVer: pack.ver };
+  if (!ops.length) return Object.assign({ ok: true, acked: [], rejected: [] }, state_(user), fresh);
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -219,10 +255,17 @@ function sync_(user, ops, dev) {
     rows_(SHEET.marks).forEach((r) => { seen[String(r['op'])] = true; });
     const addedRows = rows_(SHEET.added);
     addedRows.forEach((r) => { seen[String(r['op'])] = true; });
+    const addedNow = {}; // id -> { first, r } с учётом строк этой пачки
+    foldAdded_(addedRows).forEach((e) => { addedNow[String(e.r['id'])] = e; });
+    const rowObj = (values) => {
+      const o = {};
+      ADDED_HEADER.forEach((h, i) => { o[h] = values[i]; });
+      return o;
+    };
     const objById = {};
     const retailCards = {};
     const retailKinds = Object.keys(RETAIL).map((k) => RETAIL[k]);
-    objects_().forEach((o) => {
+    pack.objects.forEach((o) => {
       objById[o.id] = o;
       if (retailKinds.indexOf(o.kind) >= 0) retailCards[o.card] = o;
     });
@@ -235,7 +278,6 @@ function sync_(user, ops, dev) {
     const now = fmt_(Date.now());
     const newMarks = [];
     const newAdded = [];
-    const pending = {}; // id -> строка newAdded, если объект добавлен и правится в одной пачке
     const acked = [];
     const rejected = [];
     ops.slice(0, 200).forEach((op) => {
@@ -258,37 +300,50 @@ function sync_(user, ops, dev) {
             it.status, comment, txt_(op.fixName, 200), txt_(op.fixAddress, 200), num_(op.lat), num_(op.lon), ts, opId, dev || '']);
         });
       } else if (op.type === 'add' || op.type === 'remove') {
+        // каждая правка и удаление ложатся новой строкой: история остаётся, текущее состояние даёт последняя строка по ts
         const id = txt_(op.id, 40);
-        const idx = addedRows.findIndex((r) => String(r['id']) === id);
-        const row = idx >= 0 ? addedRows[idx] : null;
-        if (row && String(row['логин']) !== user.login && user.role !== 'admin') {
+        const cur = addedNow[id];
+        if (cur && String(cur.first['логин']) !== user.login && user.role !== 'admin') {
           rejected.push({ op: opId, reason: 'not_owner' });
           return;
         }
-        const lastTs = pending[id] ? Number(pending[id][ADDED_HEADER.indexOf('ts')]) : row ? Number(row['ts']) : 0;
-        if (op.type === 'add' && lastTs > ts) { // повтор старой правки после потерянного ответа: новая уже записана
+        if (cur && Number(cur.r['ts']) > ts) { // повтор старой правки после потерянного ответа: новая уже записана
           seen[opId] = true;
           acked.push(opId);
           return;
         }
+        let values;
         if (op.type === 'remove') {
-          if (pending[id]) pending[id][ADDED_HEADER.indexOf('удалён')] = 'да';
-          else if (row) setCell_(addedSh, idx + 2, ADDED_HEADER.indexOf('удалён') + 1, 'да');
+          if (!cur || String(cur.r['удалён']) === 'да') { // удалять нечего или уже удалён
+            seen[opId] = true;
+            acked.push(opId);
+            return;
+          }
+          // текст из таблицы снова через txt_: «=…» в названии не должно стать формулой при повторной записи
+          values = ADDED_HEADER.map((h) => (typeof cur.r[h] === 'string' ? txt_(cur.r[h], 1000) : cur.r[h]));
         } else {
           const name = txt_(op.name, 200);
           if (!name.trim() || !op.kind) {
             rejected.push({ op: opId, reason: 'invalid' });
             return;
           }
-          const values = [fmt_(ts), now, user.login, user.label, user.role, txt_(op.city, 40), id, txt_(op.kind, 60),
-            txt_(op.objType, 120), name, txt_(op.address, 200), num_(op.lat), num_(op.lon), txt_(op.comment, 1000), '', ts, opId, dev || ''];
-          if (pending[id]) pending[id].splice(0, values.length, ...values);
-          else if (row) addedSh.getRange(idx + 2, 1, 1, values.length).setValues([values]);
-          else {
-            pending[id] = values;
-            newAdded.push(values);
-          }
+          values = ['', '', '', '', '', txt_(op.city, 40), id, txt_(op.kind, 60), txt_(op.objType, 120), name, txt_(op.address, 200),
+            num_(op.lat), num_(op.lon), txt_(op.comment, 1000), '', '', '', '', ''];
         }
+        const set = (h, v) => { values[ADDED_HEADER.indexOf(h)] = v; };
+        set('время_отметки', fmt_(ts));
+        set('время_отправки', now);
+        set('логин', user.login);
+        set('подпись', user.label);
+        set('роль', user.role);
+        set('удалён', op.type === 'remove' ? 'да' : '');
+        set('ts', ts);
+        set('op', opId);
+        set('телефон', dev || '');
+        set('действие', op.type === 'remove' ? ACTION.remove : cur ? ACTION.edit : ACTION.add);
+        newAdded.push(values);
+        const r = rowObj(values);
+        addedNow[id] = cur ? { first: cur.first, r: r } : { first: r, r: r };
       } else {
         rejected.push({ op: opId, reason: 'unknown_type' });
         return;
@@ -298,7 +353,7 @@ function sync_(user, ops, dev) {
     });
     append_(marksSh, newMarks);
     append_(addedSh, newAdded);
-    return Object.assign({ ok: true, acked: acked, rejected: rejected }, state_(user));
+    return Object.assign({ ok: true, acked: acked, rejected: rejected }, state_(user), fresh);
   } finally {
     lock.releaseLock();
   }

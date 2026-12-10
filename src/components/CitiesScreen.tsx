@@ -7,7 +7,6 @@ import { useCities, useMapData } from '@/lib/mapdata'
 import { useRoute } from '@/lib/route'
 import { useStore } from '@/lib/store'
 import type { MapData } from '@/lib/types'
-import { plural } from '@/lib/util'
 import { AppMenu, SyncButton } from './bits'
 import { HelpDrawer } from './HelpDrawer'
 
@@ -66,9 +65,7 @@ export function CitiesScreen() {
         <AppMenu onHelp={() => setHelp(true)} />
       </header>
       <main className="space-y-3 p-4">
-        <p className="text-sm text-muted-foreground">Выберите город. В каждом один участок в центре.</p>
         {!cities && <p className="py-8 text-center text-sm text-muted-foreground">Загружаем карты участков…</p>}
-        {cities && objects.length === 0 && <p className="text-sm text-muted-foreground">Загружаем список объектов…</p>}
         {(cities || []).map((c) => {
           const cards = buildCards(objects, c.city)
           // как внутри города: «не определить» не считается проверенным
@@ -86,7 +83,7 @@ export function CitiesScreen() {
               <div className="min-w-0 flex-1">
                 <div className="text-base font-semibold">{c.city}</div>
                 <div className="mt-0.5 text-sm text-muted-foreground">
-                  {cards.length} {plural(cards.length, 'объект', 'объекта', 'объектов')}, проверено {done}
+                  Проверено {done} из {cards.length}
                 </div>
                 <Progress value={cards.length ? (100 * done) / cards.length : 0} className="mt-2 h-1.5" />
               </div>
@@ -94,7 +91,7 @@ export function CitiesScreen() {
             </button>
           )
         })}
-        {objects.length === 0 && <p className="text-sm text-muted-foreground">Список объектов загружается…</p>}
+        {cities && objects.length === 0 && <p className="text-sm text-muted-foreground">Загружаем список объектов…</p>}
       </main>
       <HelpDrawer open={help} onOpenChange={setHelp} />
     </div>

@@ -9,11 +9,15 @@ interface SyncResponse {
   marks: Mark[]
   added: Added[]
   serverTime: number
+  /** приходят, только если координатор поправил лист «Объекты» */
+  objects?: Obj[]
+  objVer?: string
 }
 
 interface BootResponse {
   user: User
   objects: Obj[]
+  objVer: string
   marks: Mark[]
   added: Added[]
   serverTime: number
@@ -25,6 +29,8 @@ interface State {
   token: string
   user: User | null
   objects: Obj[]
+  /** отпечаток списка объектов на сервере: другой отпечаток значит, что координатор поправил лист «Объекты» */
+  objVer: string
   marks: Mark[]
   added: Added[]
   queue: Op[]
@@ -103,6 +109,7 @@ export const useStore = create<State>()(
       token: '',
       user: null,
       objects: [],
+      objVer: '',
       marks: [],
       added: [],
       queue: [],
@@ -143,7 +150,7 @@ export const useStore = create<State>()(
 
       async bootstrap() {
         const r = await call<BootResponse>({ action: 'bootstrap', token: get().token })
-        set({ user: r.user, objects: r.objects, marks: r.marks, added: r.added, lastSync: Date.now(), syncState: 'idle' })
+        set({ user: r.user, objects: r.objects, objVer: r.objVer || '', marks: r.marks, added: r.added, lastSync: Date.now(), syncState: 'idle' })
         if (get().queue.length) await get().sync()
       },
 
@@ -155,7 +162,7 @@ export const useStore = create<State>()(
           const batch = get().queue.slice(0, 50)
           set({ syncState: 'syncing' })
           try {
-            const r = await call<SyncResponse>({ action: 'sync', token, ops: batch })
+            const r = await call<SyncResponse>({ action: 'sync', token, ops: batch, objVer: get().objVer })
             const done = new Set([...r.acked, ...r.rejected.map((x) => x.op)])
             set((s) => ({
               queue: s.queue.filter((o) => !done.has(o.op)),
@@ -164,6 +171,7 @@ export const useStore = create<State>()(
               lastSync: Date.now(),
               syncState: 'idle',
               rejectedCount: s.rejectedCount + r.rejected.length,
+              ...(r.objects?.length ? { objects: r.objects, objVer: r.objVer || '' } : {}),
             }))
           } catch (e) {
             if (e instanceof ApiError && e.code === 'auth') set({ authExpired: true, syncState: 'error' })
@@ -199,6 +207,7 @@ export const useStore = create<State>()(
         token: s.token,
         user: s.user,
         objects: s.objects,
+        objVer: s.objVer,
         marks: s.marks,
         added: s.added,
         queue: s.queue,

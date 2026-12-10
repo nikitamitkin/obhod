@@ -187,10 +187,14 @@ r = send(v2, [{ op: opId(), type: 'add', ts: T0 + 2, id: 'ARH-N-TEST1', city: '�
 assert.equal(r.rejected[0]?.reason, 'not_owner', 'чужой объект не править')
 r = send(adm, [{ op: opId(), type: 'add', ts: T0 + 3, id: 'ARH-N-TEST1', city: 'Архангельск', kind: 'Табак, Алкоголь', name: 'Табак и пиво у остановки', lat: 64.53, lon: 40.52 }])
 assert.equal(r.rejected.length, 0, 'координатор правит любой объект')
-const addedRow = rt.sheet('Новые').find((x) => x[6] === 'ARH-N-TEST1')
-assert.equal(addedRow[9], 'Табак и пиво у остановки')
-assert.equal(String(addedRow[2]), byRole('admin')[0][0], 'в строке видно, кто правил последним')
-assert.equal(rt.sheet('Новые').length, 2, 'правка не создаёт дубль строки')
+const nh = rt.sheet('Новые')[0]
+const addedRows = rt.sheet('Новые').filter((x) => x[nh.indexOf('id')] === 'ARH-N-TEST1')
+const addedRow = addedRows.at(-1)
+assert.equal(addedRow[nh.indexOf('название')], 'Табак и пиво у остановки')
+assert.equal(String(addedRow[nh.indexOf('логин')]), byRole('admin')[0][0], 'в последней строке видно, кто правил')
+assert.deepEqual(addedRows.map((x) => x[nh.indexOf('действие')]), ['добавлен', 'изменён'], 'правка дописана в журнал, первая строка сохранена')
+const shown = call({ action: 'sync', token: v2.token, ops: [] }).added.filter((a) => a.id === 'ARH-N-TEST1')
+assert.ok(shown.length === 1 && shown[0].name === 'Табак и пиво у остановки' && shown[0].login === v1.user.login, 'телефон видит один объект в последнем состоянии, автор прежний')
 
 // 13. Логин удалили из листа «Пользователи»: его токен больше не работает
 rt.sheet('Пользователи').splice(rt.sheet('Пользователи').findIndex((x) => String(x[0]) === v3.user.login), 1)

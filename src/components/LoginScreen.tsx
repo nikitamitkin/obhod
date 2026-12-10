@@ -30,10 +30,10 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
         if (r === 'ok') return
         setError(
           r === 'wrong'
-            ? 'Нет связи, а PIN не совпадает с тем, с которым этот логин входил на телефоне.'
+            ? 'Нет сети, а PIN не совпадает.'
             : r === 'expired'
-              ? 'Нет связи, а вход этого логина на телефоне устарел. Дождитесь сети.'
-              : 'Нет связи. Без сети можно войти только под логином, который уже входил на этом телефоне. Отметки предыдущего волонтёра сохранены и уйдут сами.',
+              ? 'Нет сети, а вход на этом телефоне устарел. Дождитесь сети.'
+              : 'Нет сети. Без сети входят только логины, которые уже входили на этом телефоне.',
         )
       } else setError(errorText(err))
     } finally {
@@ -45,9 +45,7 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
     <main className="flex min-h-dvh flex-col justify-center px-6 py-10">
       <div className="mx-auto w-full max-w-sm">
         <h1 className="text-2xl font-semibold tracking-tight">Живой обход</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {expired ? 'Вход устарел. Войдите снова: неотправленные отметки сохранены.' : 'Проверка объектов в участках Архангельска, Северодвинска и Новодвинска'}
-        </p>
+        {expired && <p className="mt-1 text-sm text-muted-foreground">Войдите снова. Неотправленные отметки сохранены.</p>}
         <form onSubmit={submit} className="mt-8 space-y-5">
           <div className="space-y-2">
             <Label htmlFor="login">Логин</Label>
@@ -63,7 +61,6 @@ export function LoginScreen({ expired }: { expired?: boolean }) {
             {busy ? 'Входим…' : 'Войти'}
           </Button>
         </form>
-        <p className="mt-8 text-xs text-muted-foreground">Логин и PIN выдаёт координатор обхода.</p>
       </div>
     </main>
   )
